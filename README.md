@@ -13,6 +13,7 @@ This repository contains a series of projects developed to explore microcontroll
 | # | Project | Concepts |
 |---|---------|----------|
 | 01 | LED GPIO | GPIO configuration, registers, clock enable |
+| 02 | EXTI Button LED | External interrupts, GPIO input/output, SYSCFG, NVIC |
 
 ## Learning Goals
 
