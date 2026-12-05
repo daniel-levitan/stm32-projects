@@ -86,6 +86,8 @@ int main(void)
 	TIM2->EGR = (1U << 0);                  /* Set Update Generation.
 	 	 	 	 	 	 	 	 	 	       Re-initialize the counter and generates an update of the registers. */
 
+	TIM2->SR &= ~(1U << 0);                 /* Clear the interrupt flag */
+
 	TIM2->CR1 |= (1U << 0);                 /* CEN is enabled, set to 1 */
 
     /* Loop forever */
