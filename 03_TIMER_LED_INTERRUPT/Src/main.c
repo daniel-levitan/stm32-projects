@@ -23,10 +23,10 @@
   #warning "FPU is not initialized, but the project is compiling for an FPU. Please initialize the FPU before use."
 #endif
 
-void TIM2_IRQHandler(void)
+void TIM6_DAC_IRQHandler(void)
 {
 	/* 1. Clear the flag */
-	TIM2->SR &= ~(1U << 0);
+	TIM6->SR &= ~(1U << 0);
 
 	/* 2. Reading the current output state of PD12 */
 	uint32_t led_state = (GPIOD->ODR & (1U << 12));
@@ -46,7 +46,7 @@ int main(void)
 {
 	/* 1. Enable clocks */
 	RCC->AHB1ENR |= (1U << 3);              /* GPIOD */
-	RCC->APB1ENR |= (1U << 0);              /* TIM2 */
+	RCC->APB1ENR |= (1U << 4);              /* TIM6 */
 
 	/* 2. GPIO configuration  */
 	/* Set PD12 to output mode */
@@ -75,23 +75,21 @@ int main(void)
 	RCC->CFGR &= ~(8U << 4);   /* Setting HPRE (AHB prescaler) to 0xxx. System clock not divided. */
 	RCC->CFGR &= ~(4U << 10);  /* Setting PPRE1 (APB1 prescaler) to 0xx. AHB clock not divided. */
 
-	TIM2->CR1 &= ~(3U << 5);                /* Counter is edge aligned = 00 */
-	TIM2->CR1 &= ~(1U << 4);                /* DIR is up, 0 */
+	TIM6->CNT = 0U;                     /* Cleaning the counter count */
+	TIM6->PSC = 999U;                   /* Prescale is 1000. 16,000,000 / 1000 = 16,000 */
+	TIM6->ARR = 7999U;		     	    /* 16,000 / 8,000 = 2 Hz, or T = 1/2 sec */
 
-	TIM2->CNT = 0U;                         /* Cleaning the counter count */
-	TIM2->PSC = 999U;                       /* Prescale is 1000. 16,000,000 / 1000 = 16,000 */
-	TIM2->ARR = 7999U;		     	        /* 16,000 / 8,000 = 2 Hz, or T = 1/2 sec */
-
-	TIM2->EGR = (1U << 0);                  /* Set Update Generation.
-	 	 	 	 	 	 	 	 	 	       Re-initialize the counter and generates an update of the registers. */
+	TIM6->EGR = (1U << 0);              /* Set Update Generation.
+	 	 	 	 	 	 	 	 	 	   Re-initialize the counter and generates an update of the registers. */
 
     /* 4. Enable interrupt */
-	TIM2->SR &= ~(1U << 0);                 /* Clear the interrupt */
+	TIM6->SR &= ~(1U << 0);             /* Clear the interrupt */
 
-	TIM2->DIER |= 1U << 0;                  /* Enable update interrupt */
-	NVIC->ISER[0] = (1U << 28);             /* Enable NVIC entry */
+	TIM6->DIER |= (1U << 0);              /* Enable update interrupt */
 
-	TIM2->CR1 |= (1U << 0);                 /* CEN is enabled, set to 1. Start the timer. */
+	NVIC->ISER[1] = (1U << 22);         /* Enable NVIC entry. 54 mod 32 is 22 */
+
+	TIM6->CR1 |= (1U << 0);             /* CEN is enabled, set to 1. Start the timer. */
 
 	/* Loop forever */
 	for(;;);
