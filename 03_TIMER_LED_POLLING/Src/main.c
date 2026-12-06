@@ -26,7 +26,7 @@
 void handle_event(void)
 {
 	/* 1. Clear the flag */
-	TIM2->SR &= ~(1U << 0);
+	TIM6->SR &= ~(1U << 0);
 
 	/* 2. Reading the current output state of PD12 */
 	uint32_t led_state = (GPIOD->ODR & (1U << 12));
@@ -46,7 +46,7 @@ int main(void)
 {
 	/* 1. Enable clocks */
 	RCC->AHB1ENR |= (1U << 3);              /* GPIOD */
-	RCC->APB1ENR |= (1U << 0);              /* TIM2 */
+	RCC->APB1ENR |= (1U << 4);              /* TIM6 */
 
 	/* 2. GPIO configuration  */
 	/* Set PD12 to output mode */
@@ -62,7 +62,6 @@ int main(void)
 	GPIOD->BSRR = (1U << 30);       		/* Reset PD14 using a single write */
 
 	/* 3. Timer configuration */
-
 	uint32_t clock_source = RCC->CFGR & (3U << 2);   /* Get the source origin */
 	clock_source >>= 2;                              /* Shifting to make the comparison easier */
 
@@ -76,24 +75,21 @@ int main(void)
 	RCC->CFGR &= ~(8U << 4);   /* Setting HPRE (AHB prescaler) to 0xxx. System clock not divided. */
 	RCC->CFGR &= ~(4U << 10);  /* Setting PPRE1 (APB1 prescaler) to 0xx. AHB clock not divided. */
 
-	TIM2->CR1 &= ~(3U << 5);                /* Counter is edge aligned = 00 */
-	TIM2->CR1 &= ~(1U << 4);                /* DIR is up, 0 */
+	TIM6->CNT = 0U;                         /* Cleaning the counter count */
+	TIM6->PSC = 999U;                       /* Prescale is 1000. 16,000,000 / 1000 = 16,000 */
+	TIM6->ARR = 7999U;		     	        /* 16,000 / 8,000 = 2 Hz, or T = 1/2 sec */
 
-	TIM2->CNT = 0U;                         /* Cleaning the counter count */
-	TIM2->PSC = 999U;                       /* Prescale is 1000. 16,000,000 / 1000 = 16,000 */
-	TIM2->ARR = 7999U;		     	        /* 16,000 / 8,000 = 2 Hz, or T = 1/2 sec */
-
-	TIM2->EGR = (1U << 0);                  /* Set Update Generation.
+	TIM6->EGR = (1U << 0);                  /* Set Update Generation.
 	 	 	 	 	 	 	 	 	 	       Re-initialize the counter and generates an update of the registers. */
 
-	TIM2->SR &= ~(1U << 0);                 /* Clear the interrupt flag */
+	TIM6->SR &= ~(1U << 0);                 /* Clear the interrupt flag */
 
-	TIM2->CR1 |= (1U << 0);                 /* CEN is enabled, set to 1 */
+	TIM6->CR1 |= (1U << 0);                 /* CEN is enabled, set to 1 */
 
     /* Loop forever */
 	for(;;)
 	{
-		if (TIM2->SR & (1U << 0)) /* The event occurred */
+		if (TIM6->SR & (1U << 0)) /* The event occurred */
 		{
 			handle_event();
 		}
