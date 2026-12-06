@@ -14,6 +14,9 @@ This repository contains a series of projects developed to explore microcontroll
 |---|---------|----------|
 | 01 | LED GPIO | GPIO configuration, registers, clock enable |
 | 02 | EXTI Button LED | External interrupts, GPIO input/output, SYSCFG, NVIC |
+|03a | Timer LED Polling | General-purpose timers, prescaler (PSC), auto-reload register (ARR), counter (CNT), update events, polling |
+| 03b | Timer LED Interrupt | General-purpose timers, prescaler (PSC), auto-reload register (ARR), counter (CNT), update events, timer interrupts, NVIC |
+
 
 ## Learning Goals
 
