@@ -85,7 +85,7 @@ int main(void)
     /* 4. Enable interrupt */
 	TIM6->SR &= ~(1U << 0);             /* Clear the interrupt */
 
-	TIM6->DIER |= (1U << 0);              /* Enable update interrupt */
+	TIM6->DIER |= (1U << 0);            /* Enable update interrupt */
 
 	NVIC->ISER[1] = (1U << 22);         /* Enable NVIC entry. 54 mod 32 is 22 */
 
