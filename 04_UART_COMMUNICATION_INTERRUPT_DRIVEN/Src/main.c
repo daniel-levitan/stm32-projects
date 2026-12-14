@@ -26,15 +26,17 @@
 #endif
 
 
-#define MAX_CMD_SZ 64    /* Arbitrary command size */
+#define MAX_CMD_SZ 64    			/* Arbitrary command size */
+#define RING_SZ (4 * MAX_CMD_SZ)
 
-
+/* Ring buffer structure */
 typedef struct {
-    uint32_t size;
-    const char *buffer;
-    uint32_t position;
-} TxBuffer;
+	volatile uint32_t head;
+	volatile uint32_t tail;
+	char buffer[RING_SZ];
+} RingBuffer;
 
+/* Reception buffer structure */
 typedef struct {
     char buffer[MAX_CMD_SZ + 1];
     volatile uint32_t position;
@@ -44,70 +46,70 @@ typedef struct {
 } RxBuffer;
 
 
+/* These variables are used throughout the program */
+static RxBuffer rx_buffer;
+static RingBuffer ring_buffer;
 
+
+/* Interrupt handler */
 void UART4_IRQHandler(void);
+
+/* Hardware initialization */
 void uart4_init(void);
 
-
-static TxBuffer tx_buffer;      /* These variables are used throughout the program */
-static RxBuffer rx_buffer;
-
-void tx_buff_init(const char *str);
-void tx_start(const char *str);
-
+/* Reception buffer functions */
 void rx_buff_init();
-void rx_start();
 void rx_acquisition(char c);
 void process_command();
+
+
+/* Ring buffer functions */
+void reset_buffer();
+bool buffer_push(char c);
+bool buffer_pop(char *c);
+uint32_t buffer_free_space();
+bool buffer_write(const char *s, uint32_t len);
+bool tx_write(const char *str);
 
 
 int main(void)
 {
 	uart4_init();
+	reset_buffer();
 
-	const char *literal = "> ";
-	tx_start(literal);
-
-	rx_start();
-
+	tx_write("> ");
 	for(;;)
 	{
 		if (rx_buffer.command_ready)
 		{
 			process_command();
+			tx_write("> ");
 			rx_buff_init();
-			rx_start();
 		}
 		else if (!rx_buffer.discarding && rx_buffer.overflow)
 		{
-			tx_start("ERROR: Maximum command size exceeded.\n");
-			rx_buff_init(); /* Get ready for new reception */
-			rx_start();
+			tx_write("ERROR: Maximum command size exceeded.\n");
+			rx_buffer.overflow = false;
+			tx_write("> ");
 		}
 	}
 }
 
+/* Interrupt handler */
 void UART4_IRQHandler(void)
 {
 	/* Transmission side */
 	if ((UART4->SR & (1U << 7)) && (UART4->CR1 & (1U << 7)))  /* TXE is 1 and TXEIE is enabled */
 	{
-		if (tx_buffer.position < tx_buffer.size)
+		char c;
+		if (buffer_pop(&c))
 		{
-			UART4->DR = tx_buffer.buffer[tx_buffer.position];				/* Send one char */
-			tx_buffer.position++;
-			if (tx_buffer.position == tx_buffer.size)
-			{
-				UART4->CR1 &= ~(1U << 7);		   /* Disable the TXEIE interrupt */
-				UART4->CR1 |= (1U << 6);           /* Enable TCIE */
-			}
+			UART4->DR = c;    /* Send one char */
 		}
-
-	}
-
-	if ((UART4->SR & (1U << 6)) && (UART4->CR1 & (1U << 6)))  /* Transmission completed */
-	{
-		UART4->CR1 &= ~(1U << 6);		   /* Disable the TCIE interrupt */
+		else
+		{
+			UART4->CR1 &= ~(1U << 7);		   /* Disable the TXEIE interrupt */
+		}
 	}
 
 	/* Reception side */
@@ -117,6 +119,7 @@ void UART4_IRQHandler(void)
 	}
 }
 
+/* Hardware initialization */
 void uart4_init(void)
 {
 	/* Enabling clocks */
@@ -132,7 +135,8 @@ void uart4_init(void)
 	GPIOC->MODER |= (2U << 22);  /* PC11 */
 
 	/* Mapping PC10 and PC11 to AF8 */
-	GPIOC->AFR[1] = (8U << 8) | (8U << 12); /* PC10 and PC11 are respectively set to 1000 (AF8) */
+	GPIOC->AFR[1] &= ~((0xFU << 8) | (0xFU << 12));
+	GPIOC->AFR[1] |= (8U << 8) | (8U << 12); /* PC10 and PC11 are respectively set to 1000 (AF8) */
 
 	UART4->CR1 |= (1U << 13);		/* Enable UART4. UE = 1 */
 
@@ -146,19 +150,21 @@ void uart4_init(void)
 
 	UART4->CR1 |= (1U << 2);		/* Enable the receiver. RE */
 	UART4->CR1 |= (1U << 3);		/* Enable the transmitter. TE */
+
+	UART4->CR1 |= (1U << 5);		/* Enable the RXNEIE interrupt */
 }
 
-void tx_buff_init(const char *str)
-{
-	tx_buffer.size = strlen(str);
-	tx_buffer.position = 0;
-	tx_buffer.buffer = str;
-}
 
-void tx_start(const char *str)
+bool tx_write(const char *str)
 {
-	tx_buff_init(str);
+	if (!buffer_write(str, strlen(str)))
+	{
+		return false;
+	}
+
 	UART4->CR1 |= (1U << 7);		/* Enable the TXEIE interrupt */
+
+	return true;
 }
 
 void rx_buff_init()
@@ -172,7 +178,7 @@ void rx_buff_init()
 
 void rx_acquisition(char c)
 {
-	if (c == '\r')
+	if (c == '\r' || rx_buffer.command_ready)
 	{
 		return;  			/* Do nothing with this character */
 	}
@@ -188,7 +194,6 @@ void rx_acquisition(char c)
 			rx_buffer.buffer[rx_buffer.position] = '\0';
 			rx_buffer.command_ready = true;
 		}
-		UART4->CR1 &= ~(1U << 5);		/* Disable the RXNEIE interrupt */
 	}
 	else
 	{
@@ -208,14 +213,85 @@ void rx_acquisition(char c)
 	}
 }
 
-void rx_start()
-{
-	rx_buff_init();
-	UART4->CR1 |= (1U << 5);		/* Enable the RXNEIE interrupt */
-}
-
 void process_command()
 {
 	/* This will be an action, for now, we echo the command */
-	tx_start(rx_buffer.buffer);
+	tx_write(rx_buffer.buffer);
+	tx_write("\n");
+}
+
+
+/* Ring buffer functions */
+bool buffer_write(const char *s, uint32_t len)
+{
+	if (len > buffer_free_space())
+		return false;
+
+	for (uint32_t i = 0; i < len; i++)
+	{
+		buffer_push(s[i]);
+	}
+
+	return true;
+}
+
+void reset_buffer()
+{
+	memset(ring_buffer.buffer, 0, RING_SZ);
+	ring_buffer.head = ring_buffer.tail	= 0;
+}
+
+bool buffer_push(char c)
+{
+	uint32_t h = ring_buffer.head;
+	uint32_t t = ring_buffer.tail;
+
+	uint32_t next = h + 1;
+
+	if (next == RING_SZ)
+		next = 0;
+
+	if (next == t)
+	{
+		return false;
+	}
+
+	ring_buffer.buffer[h] = c;
+	__asm volatile ("" ::: "memory");  /* Compiler barrier: the buffer write must not be moved */
+	ring_buffer.head = next;           /* after the head update */
+
+	return true;
+}
+
+bool buffer_pop(char *c)
+{
+	uint32_t h = ring_buffer.head;
+	uint32_t t = ring_buffer.tail;
+
+	if (t == h)
+		return false;
+
+	*c = ring_buffer.buffer[t];
+
+	uint32_t next = t + 1;
+	if (next == RING_SZ)
+		next = 0;
+	__asm volatile ("" ::: "memory");  /* Compiler barrier: the buffer read must not be moved */
+	ring_buffer.tail = next;           /* after the tail update */
+
+	return true;
+}
+
+uint32_t buffer_free_space()
+{
+	uint32_t used = 0;
+	uint32_t h = ring_buffer.head;
+	uint32_t t = ring_buffer.tail;
+
+	if (h > t)
+		used = h - t;
+	else if (h < t)
+		used = RING_SZ - t + h;
+
+	return RING_SZ - used - 1;
 }
