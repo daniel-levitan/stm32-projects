@@ -16,6 +16,10 @@ This repository contains a series of projects developed to explore microcontroll
 | 02 | EXTI Button LED | External interrupts, GPIO input/output, SYSCFG, NVIC |
 |03a | Timer LED Polling | General-purpose timers, prescaler (PSC), auto-reload register (ARR), counter (CNT), update events, polling |
 | 03b | Timer LED Interrupt | General-purpose timers, prescaler (PSC), auto-reload register (ARR), counter (CNT), update events, timer interrupts, NVIC |
+| 04a | UART Polling          | UART configuration, GPIO alternate functions, baud rate, polling, transmission and reception |
+| 04b | UART TX Driver        | UART transmission, polling, string transmission, driver abstraction                          |
+| 04c | UART RX               | UART reception, polling, command input, input buffering                                      |
+| 04d | UART Interrupt-Driven | UART interrupts, TXEIE, RXNEIE, circular buffer, producer-consumer architecture              |
 
 
 ## Learning Goals
