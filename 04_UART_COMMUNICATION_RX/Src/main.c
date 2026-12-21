@@ -90,7 +90,7 @@ void uart4_init(void)
 	UART4->CR1 &= ~(1U << 12); 	    /* Choose word to 8 bits. M. */
 	UART4->CR2 &= ~(3U << 12);      /* Choose 1 stop bit.  */
 
-	UART4->BRR = (139U << 0);       /* Baud rate. Review this */
+	UART4->BRR = (139U << 0);       /* Baud rate. */
 
 	UART4->CR1 |= (1U << 2);		/* Enable the receiver. RE */
 	UART4->CR1 |= (1U << 3);		/* Enable the transmitter. TE */
