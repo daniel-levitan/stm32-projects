@@ -64,18 +64,19 @@ void process_command();
 
 
 /* Ring buffer functions */
-void reset_buffer();
+void reset_ring_buffer();
 bool buffer_push(char c);
 bool buffer_pop(char *c);
-uint32_t buffer_free_space();
-bool buffer_write(const char *s, uint32_t len);
+uint32_t get_ring_buffer_free_space();
+bool ring_buffer_write(const char *s, uint32_t len);
+bool tx_write_char(char c);
 bool tx_write(const char *str);
 
 
 int main(void)
 {
 	uart4_init();
-	reset_buffer();
+	reset_ring_buffer();
 
 	tx_write("> ");
 	for(;;)
@@ -144,7 +145,7 @@ void uart4_init(void)
 	UART4->CR1 &= ~(1U << 12); 	    /* Choose word to 8 bits. M. */
 	UART4->CR2 &= ~(3U << 12);      /* Choose 1 stop bit.  */
 
-	UART4->BRR = (139U << 0);       /* Baud rate. Review this */
+	UART4->BRR = (139U << 0);       /* Baud rate. */
 
 	NVIC->ISER[1] = (1U << 20);     /* Enable NVIC entry. 52 mod 32 is 20 */
 
@@ -154,10 +155,18 @@ void uart4_init(void)
 	UART4->CR1 |= (1U << 5);		/* Enable the RXNEIE interrupt */
 }
 
+bool tx_write_char(char c)
+{
+    if (!ring_buffer_write(&c, 1))
+        return false;
+
+    UART4->CR1 |= (1U << 7);  // Enable TXEIE
+    return true;
+}
 
 bool tx_write(const char *str)
 {
-	if (!buffer_write(str, strlen(str)))
+	if (!ring_buffer_write(str, strlen(str)))
 	{
 		return false;
 	}
@@ -178,12 +187,13 @@ void rx_buff_init()
 
 void rx_acquisition(char c)
 {
-	if (c == '\r' || rx_buffer.command_ready)
+	if (rx_buffer.command_ready)
 	{
 		return;  			/* Do nothing with this character */
 	}
-	else if (c == '\n')
+	else if (c == '\r' || c == '\n')
 	{
+		tx_write("\r\n");
 		if (rx_buffer.discarding)
 		{
 			/* Finished discarding. Overflow still need to be treated.  */
@@ -209,6 +219,8 @@ void rx_acquisition(char c)
 			}
 			rx_buffer.buffer[rx_buffer.position] = c;
 			rx_buffer.position++;
+
+			tx_write_char(c);    /* Echo character */
 		}
 	}
 }
@@ -217,14 +229,14 @@ void process_command()
 {
 	/* This will be an action, for now, we echo the command */
 	tx_write(rx_buffer.buffer);
-	tx_write("\n");
+	tx_write("\r\n");
 }
 
 
 /* Ring buffer functions */
-bool buffer_write(const char *s, uint32_t len)
+bool ring_buffer_write(const char *s, uint32_t len)
 {
-	if (len > buffer_free_space())
+	if (len > get_ring_buffer_free_space())
 		return false;
 
 	for (uint32_t i = 0; i < len; i++)
@@ -235,7 +247,7 @@ bool buffer_write(const char *s, uint32_t len)
 	return true;
 }
 
-void reset_buffer()
+void reset_ring_buffer()
 {
 	memset(ring_buffer.buffer, 0, RING_SZ);
 	ring_buffer.head = ring_buffer.tail	= 0;
@@ -282,7 +294,7 @@ bool buffer_pop(char *c)
 	return true;
 }
 
-uint32_t buffer_free_space()
+uint32_t get_ring_buffer_free_space()
 {
 	uint32_t used = 0;
 	uint32_t h = ring_buffer.head;
