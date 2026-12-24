@@ -13,3 +13,6 @@ Release/
 
 # Tests
 TESTS/
+
+# Private projects
+04_UART_COMMUNICATION_SPECIAL/
