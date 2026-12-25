@@ -13,38 +13,40 @@
   #warning "FPU is not initialized, but the project is compiling for an FPU. Please initialize the FPU before use."
 #endif
 
-#define WHO_AM_I_VALUE 63
-#define GREEN_LED 12
-#define RED_LED 14
+#define GREEN_LED  12
+#define RED_LED    14
+#define ORANGE_LED 13
+#define BLUE_LED   15
+
+#define LIS3DSH_SENSITIVITY 0.06f  /* mg/digit */
 
 void hardware_init(void);
 
 void clock_init(void);
 void gpio_init(void);
 void spi_init(void);
+void LIS3DSH_init(void);
 
+uint8_t spi_transfer(uint8_t data);
 uint8_t request_identification(void);
+void request_coordinates(uint8_t *coordinates);
+void indicate_orientation(uint8_t *coordinates);
+
 void led_on(uint32_t led_idx);
+void led_off(uint32_t led_idx);
 
 int main(void)
 {
-	uint8_t result;
+	uint8_t coordinates[6];
 
 	hardware_init();
 
-	result = request_identification();
-
-	if (result == WHO_AM_I_VALUE)
-	{
-		led_on(GREEN_LED);
-	}
-	else
-	{
-		led_on(RED_LED);
-	}
-
     /* Loop forever */
-	for(;;);
+	for(;;)
+	{
+		request_coordinates(coordinates);
+		indicate_orientation(coordinates);
+	}
 }
 
 uint8_t request_identification(void)
@@ -84,7 +86,6 @@ uint8_t request_identification(void)
 
 void clock_init(void)
 {
-	/* Clocks */
 	RCC->APB2ENR |= (1U << 12);  /* SPI1 in APB2 */
 	RCC->AHB1ENR |= (1U << 0);   /* GPIOA in AHB1 */
 	RCC->AHB1ENR |= (1U << 3);   /* GPIOD in AHB1 */
@@ -92,7 +93,6 @@ void clock_init(void)
 
 	RCC->CFGR &= ~(8U << 4);   /* Setting HPRE (AHB prescaler) to 0xxx. System clock not divided. */
 	RCC->CFGR &= ~(4U << 13);  /* Setting PPRE2 (APB2 prescaler) to 0xx. AHB clock not divided. */
-
 }
 
 void gpio_init(void)
@@ -128,15 +128,27 @@ void gpio_init(void)
 	/* Set PD12 to output mode */
 	GPIOD->MODER &= ~(3U << 24);            /* Clear bits 25:24 */
 	GPIOD->MODER |= (1U << 24);             /* Set bits 25:24 to 01 */
+	/* Set PD12 initial state */
+	GPIOD->BSRR = (1U << (16 + 12));        /* Reset PD12 using a single write */
 
-	/* Set PD14 initial state */
-	GPIOD->BSRR = (1U << 28);       		/* Reset PD12 using a single write */
+	/* Set PD13 to output mode */
+	GPIOD->MODER &= ~(3U << 26);            /* Clear bits 26:27 */
+	GPIOD->MODER |= (1U << 26);             /* Set bits 26:27 to 01 */
+	/* Set PD13 initial state */
+	GPIOD->BSRR = (1U << (16 + 13));        /* Reset PD13 using a single write */
 
+	/* Set PD14 to output mode */
 	GPIOD->MODER &= ~(3U << 28);            /* Clear bits 28:29 */
 	GPIOD->MODER |= (1U << 28);             /* Set bits 28:29 to 01 */
-
 	/* Set PD14 initial state */
-	GPIOD->BSRR = (1U << 30);       		/* Reset PD14 using a single write */
+	GPIOD->BSRR = (1U << (16 + 14));       	/* Reset PD14 using a single write */
+
+	/* Set PD15 to output mode */
+	GPIOD->MODER &= ~(3U << 30);            /* Clear bits 30:31 */
+	GPIOD->MODER |= (1U << 30);             /* Set bits 30:31 to 01 */
+	/* Set PD16 initial state */
+	GPIOD->BSRR = (1U << (16 + 15));       	/* Reset PD14 using a single write */
+
 }
 
 void spi_init(void)
@@ -175,6 +187,7 @@ void spi_init(void)
 	/* Receive only */
 	SPI1->CR1 &= ~(1U << 10); /* RXONLY 0: Full duplex (Transmit and receive)  */
 
+
 	SPI1->CR1 |= (1U << 6);   /* Enable SPE at the end of configuration */
 }
 
@@ -183,16 +196,111 @@ void hardware_init(void)
 	clock_init();
 	gpio_init();
 	spi_init();
+	LIS3DSH_init();
 }
 
 void led_on(uint32_t led_idx)
 {
-	if (led_idx == GREEN_LED)
+	if (led_idx != GREEN_LED &&
+	    led_idx != RED_LED &&
+	    led_idx != ORANGE_LED &&
+	    led_idx != BLUE_LED)
+	return;
+
+	GPIOD->BSRR = (1U << led_idx);
+}
+
+void led_off(uint32_t led_idx)
+{
+	if (led_idx != GREEN_LED &&
+	    led_idx != RED_LED &&
+	    led_idx != ORANGE_LED &&
+	    led_idx != BLUE_LED)
+	return;
+
+	GPIOD->BSRR = (1U << (16 + led_idx));
+}
+
+uint8_t spi_transfer(uint8_t data)
+{
+    while ((SPI1->SR & (1U << 1)) == 0); /* Wait for TXE */
+    SPI1->DR = data;
+
+    while ((SPI1->SR & (1U << 0)) == 0); /* Wait for RXNE */
+    return SPI1->DR;
+}
+
+void LIS3DSH_init(void)
+{
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+
+	spi_transfer(0x20);                    /* CTRL->REG4 (0x20)*/
+	spi_transfer((0x5 << 4) | 0xF);        /* Set Xen, Yen, Zen, and ODR 0101 (0x5 << 4 | 0xF). BDU = 1. */
+
+	spi_transfer(0x25);                    /* CTRL->REG6 (0x25)*/
+	spi_transfer(0x10);                    /* Set ADD_INC to 1 */
+
+	while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY to be 0 */
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+}
+
+void request_coordinates(uint8_t *coordinates)
+{
+	GPIOE->BSRR = (1U << (3 + 16));  /* Clear PE3 at the beginning of the transmission */
+
+	spi_transfer(0xA8);   /* 1000 | 0x28 */
+
+	coordinates[0] = spi_transfer(0);   /* XL */
+	coordinates[1] = spi_transfer(0);   /* XH */
+	coordinates[2] = spi_transfer(0);   /* YL */
+	coordinates[3] = spi_transfer(0);   /* YH */
+	coordinates[4] = spi_transfer(0);   /* ZL */
+	coordinates[5] = spi_transfer(0);   /* ZH */
+
+	while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY to be 0 */
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+}
+
+void indicate_orientation(uint8_t *coordinates)
+{
+	int16_t x = (int16_t)(((uint16_t)coordinates[1] << 8) | coordinates[0]);
+	int16_t y = (int16_t)(((uint16_t)coordinates[3] << 8) | coordinates[2]);
+	int16_t z = (int16_t)(((uint16_t)coordinates[5] << 8) | coordinates[4]);
+
+
+	float x_a_g = x * LIS3DSH_SENSITIVITY;
+	float y_a_g = y * LIS3DSH_SENSITIVITY;
+	float z_a_g = z * LIS3DSH_SENSITIVITY;
+
+	if (x_a_g > 0.05f)
 	{
-		GPIOD->BSRR = (1U << led_idx);       /* Set PD12 */
+		led_on(RED_LED);
+		led_off(GREEN_LED);
 	}
-	else if (led_idx == RED_LED)
+	else if (x_a_g < -0.05f)
 	{
-		GPIOD->BSRR = (1U << led_idx);       /* Set PD14 */
+		led_on(GREEN_LED);
+		led_off(RED_LED);
+	}
+	else
+	{
+		led_off(GREEN_LED);
+		led_off(RED_LED);
+	}
+
+	if (y_a_g > 0.05f)
+	{
+		led_on(ORANGE_LED);
+		led_off(BLUE_LED);
+	}
+	else if (y_a_g < -0.05f)
+	{
+		led_on(BLUE_LED);
+		led_off(ORANGE_LED);
+	}
+	else
+	{
+		led_off(BLUE_LED);
+		led_off(ORANGE_LED);
 	}
 }
