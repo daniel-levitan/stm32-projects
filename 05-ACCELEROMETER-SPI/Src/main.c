@@ -18,7 +18,8 @@
 #define ORANGE_LED 13
 #define BLUE_LED   15
 
-#define LIS3DSH_SENSITIVITY 0.06f  /* mg/digit */
+#define LIS3DSH_SENSITIVITY 0.00006f  /* g/digit */
+#define THRESHOLD 0.015f
 
 void hardware_init(void);
 
@@ -28,7 +29,6 @@ void spi_init(void);
 void LIS3DSH_init(void);
 
 uint8_t spi_transfer(uint8_t data);
-uint8_t request_identification(void);
 void request_coordinates(uint8_t *coordinates);
 void indicate_orientation(uint8_t *coordinates);
 
@@ -47,41 +47,6 @@ int main(void)
 		request_coordinates(coordinates);
 		indicate_orientation(coordinates);
 	}
-}
-
-uint8_t request_identification(void)
-{
-	uint8_t received_char;
-
-	GPIOE->BSRR = (1U << (3 + 16));  /* Clear PE3 at the beginning of the transmission */
-
-	/* Write first byte */
-	while ((SPI1->SR & (1U << 1)) == 0); /* Transmit buffer empty */
-
-	/* bit 0 (RW) is set to 1
-	 * bits 1 to 7 (AD(0:6)) is h0F, WHO_AM_I
-	 * I need to send 0x8F
-	 * */
-	SPI1->DR = (1U << 7) | (15U << 0); /* This is 1000 1111 (0x8F) */
-
-	/* Read first byte */
-	while ((SPI1->SR & (1U << 0)) == 0);   /* Wait until RXNE is 1, meaning data is in the data register (DR) */
-	received_char = SPI1->DR;			   /* Read character - Not WHO_AM_I */
-
-	/* Write second byte */
-	/* Transmit buffer empty and BSY is 0 */
-	while ( ((SPI1->SR & (1U << 1)) == 0) || ((SPI1->SR & (1U << 7)) != 0) );
-	SPI1->DR = 0;                          /* Dummy Value */
-
-	/* Read second byte */
-	while ((SPI1->SR & (1U << 0)) == 0);   /* Wait until RXNE is 1, meaning data is in the data register (DR) */
-	received_char = SPI1->DR;			   /* Read character - WHO_AM_I */
-
-
-	while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY to be 0 */
-	GPIOE->BSRR = (1U << 3);         /* Set PE3 at the end of the transmission */
-
-	return received_char;
 }
 
 void clock_init(void)
@@ -265,42 +230,17 @@ void indicate_orientation(uint8_t *coordinates)
 {
 	int16_t x = (int16_t)(((uint16_t)coordinates[1] << 8) | coordinates[0]);
 	int16_t y = (int16_t)(((uint16_t)coordinates[3] << 8) | coordinates[2]);
-	int16_t z = (int16_t)(((uint16_t)coordinates[5] << 8) | coordinates[4]);
 
+	float x_acceleration_g = x * LIS3DSH_SENSITIVITY;
+	float y_acceleration_g = y * LIS3DSH_SENSITIVITY;
 
-	float x_a_g = x * LIS3DSH_SENSITIVITY;
-	float y_a_g = y * LIS3DSH_SENSITIVITY;
-	float z_a_g = z * LIS3DSH_SENSITIVITY;
+	bool red_on = x_acceleration_g > THRESHOLD;
+	bool green_on = x_acceleration_g < -THRESHOLD;
+	bool orange_on = y_acceleration_g > THRESHOLD;
+	bool blue_on = y_acceleration_g < -THRESHOLD;
 
-	if (x_a_g > 0.05f)
-	{
-		led_on(RED_LED);
-		led_off(GREEN_LED);
-	}
-	else if (x_a_g < -0.05f)
-	{
-		led_on(GREEN_LED);
-		led_off(RED_LED);
-	}
-	else
-	{
-		led_off(GREEN_LED);
-		led_off(RED_LED);
-	}
-
-	if (y_a_g > 0.05f)
-	{
-		led_on(ORANGE_LED);
-		led_off(BLUE_LED);
-	}
-	else if (y_a_g < -0.05f)
-	{
-		led_on(BLUE_LED);
-		led_off(ORANGE_LED);
-	}
-	else
-	{
-		led_off(BLUE_LED);
-		led_off(ORANGE_LED);
-	}
+	if (red_on)    led_on(RED_LED);     else led_off(RED_LED);
+	if (green_on)  led_on(GREEN_LED);   else led_off(GREEN_LED);
+	if (orange_on) led_on(ORANGE_LED);  else led_off(ORANGE_LED);
+	if (blue_on)   led_on(BLUE_LED);  else led_off(BLUE_LED);
 }
