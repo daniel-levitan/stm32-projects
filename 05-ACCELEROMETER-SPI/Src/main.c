@@ -7,6 +7,7 @@
  */
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "stm32f4xx.h"
 
 #if !defined(__SOFT_FP__) && defined(__ARM_FP)
@@ -234,13 +235,13 @@ void indicate_orientation(uint8_t *coordinates)
 	float x_acceleration_g = x * LIS3DSH_SENSITIVITY;
 	float y_acceleration_g = y * LIS3DSH_SENSITIVITY;
 
-	bool red_on = x_acceleration_g > THRESHOLD;
-	bool green_on = x_acceleration_g < -THRESHOLD;
+	bool red_on    = x_acceleration_g > THRESHOLD;
+	bool green_on  = x_acceleration_g < -THRESHOLD;
 	bool orange_on = y_acceleration_g > THRESHOLD;
-	bool blue_on = y_acceleration_g < -THRESHOLD;
+	bool blue_on   = y_acceleration_g < -THRESHOLD;
 
 	if (red_on)    led_on(RED_LED);     else led_off(RED_LED);
 	if (green_on)  led_on(GREEN_LED);   else led_off(GREEN_LED);
 	if (orange_on) led_on(ORANGE_LED);  else led_off(ORANGE_LED);
-	if (blue_on)   led_on(BLUE_LED);  else led_off(BLUE_LED);
+	if (blue_on)   led_on(BLUE_LED);    else led_off(BLUE_LED);
 }
