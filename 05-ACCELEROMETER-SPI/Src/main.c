@@ -26,6 +26,8 @@ void hardware_init(void);
 
 void clock_init(void);
 void gpio_init(void);
+void exti_init(void);
+void nvic_init(void);
 void spi_init(void);
 void LIS3DSH_init(void);
 
@@ -36,6 +38,8 @@ void indicate_orientation(uint8_t *coordinates);
 void led_on(uint32_t led_idx);
 void led_off(uint32_t led_idx);
 
+volatile bool data_ready = false;
+
 int main(void)
 {
 	uint8_t coordinates[6];
@@ -45,21 +49,37 @@ int main(void)
     /* Loop forever */
 	for(;;)
 	{
-		request_coordinates(coordinates);
-		indicate_orientation(coordinates);
+		if (data_ready)
+		{
+			data_ready = false;
+
+			request_coordinates(coordinates);
+			indicate_orientation(coordinates);
+		}
 	}
+}
+
+void EXTI0_IRQHandler(void)
+{
+    EXTI->PR = (1U << 0);
+
+    data_ready = true;
 }
 
 void clock_init(void)
 {
 	RCC->APB2ENR |= (1U << 12);  /* SPI1 in APB2 */
+	RCC->APB2ENR |= (1U << 14);  /* Enable SYSCFG clock */
+
 	RCC->AHB1ENR |= (1U << 0);   /* GPIOA in AHB1 */
 	RCC->AHB1ENR |= (1U << 3);   /* GPIOD in AHB1 */
 	RCC->AHB1ENR |= (1U << 4);   /* GPIOE in AHB1 */
 
+
 	RCC->CFGR &= ~(8U << 4);   /* Setting HPRE (AHB prescaler) to 0xxx. System clock not divided. */
 	RCC->CFGR &= ~(4U << 13);  /* Setting PPRE2 (APB2 prescaler) to 0xx. AHB clock not divided. */
 }
+
 
 void gpio_init(void)
 {
@@ -91,6 +111,9 @@ void gpio_init(void)
 
 	GPIOE->BSRR = (1U << 3);
 
+	/* Interrupt */
+	GPIOE->MODER &= ~(3U << 0);             /* Configure PE0 (GPIOE, port 0) as input (b00) */
+
 	/* Set PD12 to output mode */
 	GPIOD->MODER &= ~(3U << 24);            /* Clear bits 25:24 */
 	GPIOD->MODER |= (1U << 24);             /* Set bits 25:24 to 01 */
@@ -114,7 +137,27 @@ void gpio_init(void)
 	GPIOD->MODER |= (1U << 30);             /* Set bits 30:31 to 01 */
 	/* Set PD16 initial state */
 	GPIOD->BSRR = (1U << (16 + 15));       	/* Reset PD14 using a single write */
+}
 
+void exti_init(void)
+{
+	/* Map PE0 to EXTI0 */
+	SYSCFG->EXTICR[0] &= ~(0xFU << 0);      /* Clear bits [0:3] */
+	SYSCFG->EXTICR[0] |= (0x4U << 0);       /* Sets 0100 to EXTI0, PE0 */
+
+	/* Defining which signal to catch */
+	EXTI->RTSR |= (1U << 0);                /* Enable rising-edge detection for EXTI0 */
+	EXTI->FTSR &= ~(1U << 0);               /* Disable falling-edge detection for EXTI0 */
+
+	EXTI->PR = (1U << 0);                   /* Clear the pending flag for EXTI0 (write 1 to clear) */
+
+	EXTI->IMR |= (1U << 0);                 /* Unmask EXTI0 */
+}
+
+
+void nvic_init(void)
+{
+	NVIC->ISER[0] |= (1U << 6);             /* Enable EXTI0 interrupt in the NVIC */
 }
 
 void spi_init(void)
@@ -161,8 +204,10 @@ void hardware_init(void)
 {
 	clock_init();
 	gpio_init();
+	exti_init();
 	spi_init();
 	LIS3DSH_init();
+	nvic_init();
 }
 
 void led_on(uint32_t led_idx)
@@ -198,16 +243,26 @@ uint8_t spi_transfer(uint8_t data)
 
 void LIS3DSH_init(void)
 {
-	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+    /* CTRL_REG4 (0x20): enable X, Y, Z; ODR = 50 Hz; BDU = 1 */
+    GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+    spi_transfer(0x20);
+    spi_transfer((0x5U << 4) | 0x0FU);
+    while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY = 0 */
+    GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 
-	spi_transfer(0x20);                    /* CTRL->REG4 (0x20)*/
-	spi_transfer((0x5 << 4) | 0xF);        /* Set Xen, Yen, Zen, and ODR 0101 (0x5 << 4 | 0xF). BDU = 1. */
+    /* CTRL_REG6 (0x25): enable address auto-increment */
+    GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+    spi_transfer(0x25);
+    spi_transfer(0x10);
+    while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY = 0 */
+    GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 
-	spi_transfer(0x25);                    /* CTRL->REG6 (0x25)*/
-	spi_transfer(0x10);                    /* Set ADD_INC to 1 */
-
-	while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY to be 0 */
-	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+    /* CTRL_REG3 (0x23): enable data-ready interrupt on INT1 */
+    GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+    spi_transfer(0x23);
+    spi_transfer((1U << 7) | (1U << 6) | (1U << 3));  /* INT1_EN (bit 3), IEA (bit 6), DR_EN (bit 7) */
+    while ((SPI1->SR & (1U << 7)) != 0);
+    GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 }
 
 void request_coordinates(uint8_t *coordinates)
