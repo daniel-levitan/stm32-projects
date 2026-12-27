@@ -32,29 +32,24 @@ void spi_init(void);
 void LIS3DSH_init(void);
 
 uint8_t spi_transfer(uint8_t data);
-void request_coordinates(uint8_t *coordinates);
-void indicate_orientation(uint8_t *coordinates);
+uint8_t get_interrupts(void);
+void indicate_orientation(uint8_t interrupts_array);
 
 void led_on(uint32_t led_idx);
 void led_off(uint32_t led_idx);
 
-volatile bool data_ready = false;
+volatile bool fsm_event = false;
 
 int main(void)
 {
-	uint8_t coordinates[6];
-
 	hardware_init();
 
-    /* Loop forever */
 	for(;;)
 	{
-		if (data_ready)
+		if (fsm_event)
 		{
-			data_ready = false;
-
-			request_coordinates(coordinates);
-			indicate_orientation(coordinates);
+			fsm_event = false;
+			indicate_orientation(get_interrupts());
 		}
 	}
 }
@@ -63,7 +58,7 @@ void EXTI0_IRQHandler(void)
 {
     EXTI->PR = (1U << 0);
 
-    data_ready = true;
+    fsm_event = true;
 }
 
 void clock_init(void)
@@ -79,7 +74,6 @@ void clock_init(void)
 	RCC->CFGR &= ~(8U << 4);   /* Setting HPRE (AHB prescaler) to 0xxx. System clock not divided. */
 	RCC->CFGR &= ~(4U << 13);  /* Setting PPRE2 (APB2 prescaler) to 0xx. AHB clock not divided. */
 }
-
 
 void gpio_init(void)
 {
@@ -153,7 +147,6 @@ void exti_init(void)
 
 	EXTI->IMR |= (1U << 0);                 /* Unmask EXTI0 */
 }
-
 
 void nvic_init(void)
 {
@@ -250,7 +243,14 @@ void LIS3DSH_init(void)
     while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY = 0 */
     GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 
-    /* CTRL_REG6 (0x25): enable address auto-increment */
+    /* CTRL_REG5 (0x24): BW = 50 Hz */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x24);
+	spi_transfer(0xC0);                    /* BW = 11 (50 Hz) */
+	while ((SPI1->SR & (1U << 7)) != 0);
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+
+	/* CTRL_REG6 (0x25): enable address auto-increment */
     GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
     spi_transfer(0x25);
     spi_transfer(0x10);
@@ -260,40 +260,72 @@ void LIS3DSH_init(void)
     /* CTRL_REG3 (0x23): enable data-ready interrupt on INT1 */
     GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
     spi_transfer(0x23);
-    spi_transfer((1U << 7) | (1U << 6) | (1U << 3));  /* INT1_EN (bit 3), IEA (bit 6), DR_EN (bit 7) */
+    spi_transfer((1U << 6) | (1U << 3));   /* INT1_EN (bit 3), IEA (bit 6) */
     while ((SPI1->SR & (1U << 7)) != 0);
     GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
-}
 
-void request_coordinates(uint8_t *coordinates)
-{
-	GPIOE->BSRR = (1U << (3 + 16));  /* Clear PE3 at the beginning of the transmission */
+   	/* THRS1 (0x57): Set the threshold */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x57);
+	spi_transfer(0x01);                    /* According to the formula, the sensibility is 1 unit */
+	while ((SPI1->SR & (1U << 7)) != 0);
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 
-	spi_transfer(0xA8);   /* 1000 | 0x28 */
+	/* ST1_1 (0x40): Set the first state */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x40);
+	spi_transfer(0x05);                    /* RESET: NOP. NEXT: GNTH1. Triggers when above THRS1 */
+	while ((SPI1->SR & (1U << 7)) != 0);
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 
-	coordinates[0] = spi_transfer(0);   /* XL */
-	coordinates[1] = spi_transfer(0);   /* XH */
-	coordinates[2] = spi_transfer(0);   /* YL */
-	coordinates[3] = spi_transfer(0);   /* YH */
-	coordinates[4] = spi_transfer(0);   /* ZL */
-	coordinates[5] = spi_transfer(0);   /* ZH */
+	/* ST1_2 (0x41): Command CONT */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x41);
+	spi_transfer(0x11);                    /* Command: CONT */
+	while ((SPI1->SR & (1U << 7)) != 0);
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 
-	while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY to be 0 */
+	/* SETTI (0x5B): Setting of threshold, peak detection and flags for SM1 */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x5B);
+	spi_transfer(0x23);                    /* SITR = 1, program flow can be modified by STOP and CONT commands */
+	while ((SPI1->SR & (1U << 7)) != 0);
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+
+	/* CTRL_REG1 (0x21): Enable the state machine */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x21);
+	spi_transfer(0x01);                    /* SM1_EN = 1. Enable the state machine. */
+	while ((SPI1->SR & (1U << 7)) != 0);
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+
+	/* MASK1A (0x5A) */
+	GPIOE->BSRR = (1U << (3 + 16));        /* Clear PE3 at the beginning of the transmission */
+	spi_transfer(0x5A);
+	spi_transfer(0xFF);                    /* Get all info */
+	while ((SPI1->SR & (1U << 7)) != 0);
 	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 }
 
-void indicate_orientation(uint8_t *coordinates)
+uint8_t get_interrupts(void)
 {
-	int16_t x = (int16_t)(((uint16_t)coordinates[1] << 8) | coordinates[0]);
-	int16_t y = (int16_t)(((uint16_t)coordinates[3] << 8) | coordinates[2]);
+	GPIOE->BSRR = (1U << (3 + 16));  /* Clear PE3 at the beginning of the transmission */
 
-	float x_acceleration_g = x * LIS3DSH_SENSITIVITY;
-	float y_acceleration_g = y * LIS3DSH_SENSITIVITY;
+	spi_transfer((1U << 7) | 0x5F);        /* Send OUTS1 address. Bit 7 indicates read. */
+	uint8_t result = spi_transfer(0x00);   /* Receive OUTS1 */
 
-	bool red_on    = x_acceleration_g > THRESHOLD;
-	bool green_on  = x_acceleration_g < -THRESHOLD;
-	bool orange_on = y_acceleration_g > THRESHOLD;
-	bool blue_on   = y_acceleration_g < -THRESHOLD;
+	while ((SPI1->SR & (1U << 7)) != 0);   /* Wait for BSY to be 0 */
+	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
+
+	return result;
+}
+
+void indicate_orientation(uint8_t interrupts_array)
+{
+	bool red_on    = ((interrupts_array & (1U << 7)) != 0);
+	bool green_on  = ((interrupts_array & (1U << 6)) != 0);
+	bool orange_on = ((interrupts_array & (1U << 5)) != 0);
+	bool blue_on   = ((interrupts_array & (1U << 4)) != 0);
 
 	if (red_on)    led_on(RED_LED);     else led_off(RED_LED);
 	if (green_on)  led_on(GREEN_LED);   else led_off(GREEN_LED);
