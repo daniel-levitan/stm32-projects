@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <math.h>
 #include "stm32f4xx.h"
 
 #if !defined(__SOFT_FP__) && defined(__ARM_FP)
@@ -22,6 +23,8 @@
 #define LIS3DSH_SENSITIVITY 0.00006f  /* g/digit */
 #define THRESHOLD 0.015f
 
+#define F_TIM4 16000U
+
 void hardware_init(void);
 
 void clock_init(void);
@@ -33,9 +36,11 @@ void LIS3DSH_init(void);
 
 uint8_t spi_transfer(uint8_t data);
 void request_coordinates(uint8_t *coordinates);
+void get_acceleration(uint8_t *coordinates, float *x_acc, float *y_acc);
 void indicate_orientation(uint8_t *coordinates);
 
 void pwm_init(void);
+void pwm_set_frequency(uint8_t *coordinates);
 void led_on(uint32_t led_idx);
 void led_off(uint32_t led_idx);
 
@@ -55,6 +60,7 @@ int main(void)
 			data_ready = false;
 
 			request_coordinates(coordinates);
+			pwm_set_frequency(coordinates);
 			indicate_orientation(coordinates);
 		}
 	}
@@ -315,13 +321,21 @@ void request_coordinates(uint8_t *coordinates)
 	GPIOE->BSRR = (1U << 3);               /* Set PE3 at the end of the transmission */
 }
 
+void get_acceleration(uint8_t *coordinates, float *x_acc, float *y_acc)
+{
+    int16_t x = (int16_t)(((uint16_t)coordinates[1] << 8) | coordinates[0]);
+    int16_t y = (int16_t)(((uint16_t)coordinates[3] << 8) | coordinates[2]);
+
+    *x_acc = x * LIS3DSH_SENSITIVITY;
+    *y_acc = y * LIS3DSH_SENSITIVITY;
+}
+
 void indicate_orientation(uint8_t *coordinates)
 {
-	int16_t x = (int16_t)(((uint16_t)coordinates[1] << 8) | coordinates[0]);
-	int16_t y = (int16_t)(((uint16_t)coordinates[3] << 8) | coordinates[2]);
+	float x_acceleration_g;
+	float y_acceleration_g;
 
-	float x_acceleration_g = x * LIS3DSH_SENSITIVITY;
-	float y_acceleration_g = y * LIS3DSH_SENSITIVITY;
+	get_acceleration(coordinates, &x_acceleration_g, &y_acceleration_g);
 
 	bool red_on    = x_acceleration_g > THRESHOLD;
 	bool green_on  = x_acceleration_g < -THRESHOLD;
@@ -377,4 +391,37 @@ void pwm_init(void)
 
 
 	TIM4->CR1 |= (1U << 0);      /* CEN */
+}
+
+void pwm_set_frequency(uint8_t *coordinates)
+{
+	float x_acceleration_g;
+	float y_acceleration_g;
+
+	get_acceleration(coordinates, &x_acceleration_g, &y_acceleration_g);
+
+	/* Calculate magnitude and update ARR/CCR here. */
+	float magnitude = sqrtf(x_acceleration_g * x_acceleration_g +
+                           y_acceleration_g * y_acceleration_g);
+
+
+	/* Normalize magnitude to the range [0, 1]. */
+	if (magnitude > 1.0f)
+		magnitude = 1.0f;
+
+	/* Map magnitude to frequency: 1–8 Hz. */
+	float frequency = 1.0f + magnitude * 7.0f;
+
+	/* Calculate ARR. */
+	uint32_t arr = (uint32_t)(F_TIM4 / frequency) - 1U;
+
+	TIM4->ARR = arr;
+
+	/* Maintain 50% duty cycle. */
+	uint32_t ccr = (arr + 1U) / 2U;
+
+	TIM4->CCR1 = ccr;
+	TIM4->CCR2 = ccr;
+	TIM4->CCR3 = ccr;
+	TIM4->CCR4 = ccr;
 }
