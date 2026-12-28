@@ -35,6 +35,7 @@ uint8_t spi_transfer(uint8_t data);
 void request_coordinates(uint8_t *coordinates);
 void indicate_orientation(uint8_t *coordinates);
 
+void pwm_init(void);
 void led_on(uint32_t led_idx);
 void led_off(uint32_t led_idx);
 
@@ -68,6 +69,8 @@ void EXTI0_IRQHandler(void)
 
 void clock_init(void)
 {
+	RCC->APB1ENR |= (1U << 2);   /* TIM4 */
+
 	RCC->APB2ENR |= (1U << 12);  /* SPI1 in APB2 */
 	RCC->APB2ENR |= (1U << 14);  /* Enable SYSCFG clock */
 
@@ -79,7 +82,6 @@ void clock_init(void)
 	RCC->CFGR &= ~(8U << 4);   /* Setting HPRE (AHB prescaler) to 0xxx. System clock not divided. */
 	RCC->CFGR &= ~(4U << 13);  /* Setting PPRE2 (APB2 prescaler) to 0xx. AHB clock not divided. */
 }
-
 
 void gpio_init(void)
 {
@@ -116,27 +118,31 @@ void gpio_init(void)
 
 	/* Set PD12 to output mode */
 	GPIOD->MODER &= ~(3U << 24);            /* Clear bits 25:24 */
-	GPIOD->MODER |= (1U << 24);             /* Set bits 25:24 to 01 */
-	/* Set PD12 initial state */
-	GPIOD->BSRR = (1U << (16 + 12));        /* Reset PD12 using a single write */
+	GPIOD->MODER |= (2U << 24);   			/* Alternative Function Mode */
+    /* Mapping PD12 to AF2 */
+	GPIOD->AFR[1] &= ~(0xFU << 16);
+	GPIOD->AFR[1] |= (0x2 << 16);
 
 	/* Set PD13 to output mode */
 	GPIOD->MODER &= ~(3U << 26);            /* Clear bits 26:27 */
-	GPIOD->MODER |= (1U << 26);             /* Set bits 26:27 to 01 */
-	/* Set PD13 initial state */
-	GPIOD->BSRR = (1U << (16 + 13));        /* Reset PD13 using a single write */
+	GPIOD->MODER |= (2U << 26);   			/* Alternative Function Mode */
+	/* Mapping PD13 to AF2 */
+	GPIOD->AFR[1] &= ~(0xFU << 20);
+	GPIOD->AFR[1] |= (0x2 << 20);
 
 	/* Set PD14 to output mode */
 	GPIOD->MODER &= ~(3U << 28);            /* Clear bits 28:29 */
-	GPIOD->MODER |= (1U << 28);             /* Set bits 28:29 to 01 */
-	/* Set PD14 initial state */
-	GPIOD->BSRR = (1U << (16 + 14));       	/* Reset PD14 using a single write */
+	GPIOD->MODER |= (2U << 28);   			/* Alternative Function Mode */
+	/* Mapping PD14 to AF2 */
+	GPIOD->AFR[1] &= ~(0xFU << 24);
+	GPIOD->AFR[1] |= (0x2 << 24);
 
 	/* Set PD15 to output mode */
 	GPIOD->MODER &= ~(3U << 30);            /* Clear bits 30:31 */
-	GPIOD->MODER |= (1U << 30);             /* Set bits 30:31 to 01 */
-	/* Set PD16 initial state */
-	GPIOD->BSRR = (1U << (16 + 15));       	/* Reset PD14 using a single write */
+	GPIOD->MODER |= (2U << 30);   			/* Alternative Function Mode */
+	/* Mapping PD15 to AF2 */
+	GPIOD->AFR[1] &= ~(0xFU << 28);
+	GPIOD->AFR[1] |= (0x2 << 28);
 }
 
 void exti_init(void)
@@ -153,7 +159,6 @@ void exti_init(void)
 
 	EXTI->IMR |= (1U << 0);                 /* Unmask EXTI0 */
 }
-
 
 void nvic_init(void)
 {
@@ -207,6 +212,7 @@ void hardware_init(void)
 	exti_init();
 	spi_init();
 	LIS3DSH_init();
+	pwm_init();
 	nvic_init();
 }
 
@@ -218,7 +224,20 @@ void led_on(uint32_t led_idx)
 	    led_idx != BLUE_LED)
 	return;
 
-	GPIOD->BSRR = (1U << led_idx);
+	switch (led_idx) {
+	case GREEN_LED:
+		TIM4->CCER |= (1U << 0);  /* CC1E: Enable CH1 */
+		break;
+	case ORANGE_LED:
+		TIM4->CCER |= (1U << 4);  /* CC2E: Enable CH2 */
+		break;
+	case RED_LED:
+		TIM4->CCER |= (1U << 8);  /* CC3E: Enable CH3 */
+		break;
+	case BLUE_LED:
+		TIM4->CCER |= (1U << 12); /* CC4E: Enable CH4 */
+		break;
+	}
 }
 
 void led_off(uint32_t led_idx)
@@ -229,8 +248,22 @@ void led_off(uint32_t led_idx)
 	    led_idx != BLUE_LED)
 	return;
 
-	GPIOD->BSRR = (1U << (16 + led_idx));
+	switch (led_idx) {
+	case GREEN_LED:
+		TIM4->CCER &= ~(1U << 0);  /* CC1E: Enable CH1 */
+		break;
+	case ORANGE_LED:
+		TIM4->CCER &= ~(1U << 4);  /* CC2E: Enable CH2 */
+		break;
+	case RED_LED:
+		TIM4->CCER &= ~(1U << 8);  /* CC3E: Enable CH3 */
+		break;
+	case BLUE_LED:
+		TIM4->CCER &= ~(1U << 12); /* CC4E: Enable CH4 */
+		break;
+	}
 }
+
 
 uint8_t spi_transfer(uint8_t data)
 {
@@ -299,4 +332,49 @@ void indicate_orientation(uint8_t *coordinates)
 	if (green_on)  led_on(GREEN_LED);   else led_off(GREEN_LED);
 	if (orange_on) led_on(ORANGE_LED);  else led_off(ORANGE_LED);
 	if (blue_on)   led_on(BLUE_LED);    else led_off(BLUE_LED);
+}
+
+void pwm_init(void)
+{
+
+	TIM4->CNT = 0U;              /* Cleaning the counter count */
+	TIM4->PSC = 999U;            /* Pre-scale is 1000. 16,000,000 / 1000 = 16,000 */
+
+	TIM4->ARR = 7999U;           /* 16,000 / 8,000 = 2 Hz, or T = 1/2 sec */
+
+	TIM4->CCR1 = 4000U;			 /* 50% duty cycle.  */
+	TIM4->CCR2 = 4000U;
+	TIM4->CCR3 = 4000U;
+	TIM4->CCR4 = 4000U;
+
+	TIM4->CCMR1 |= (1U << 3);    /* OC1PE - Output compare 1 preload enable */
+	TIM4->CCMR1 |= (0x6U << 4);  /* OC1M - Output compare 1 mode */
+
+	TIM4->CCMR1 |= (1U << 11);
+	TIM4->CCMR1 |= (0x6U << 12);
+
+	TIM4->CCMR2 |= (1U << 3);
+	TIM4->CCMR2 |= (0x6U << 4);
+
+	TIM4->CCMR2 |= (1U << 11);
+	TIM4->CCMR2 |= (0x6U << 12);
+
+	TIM4->CR1 |= (1U << 7);      /* ARPE - Should I choose buffered? Why? */
+
+	TIM4->EGR |= (1U << 0);      /* UG */
+
+	TIM4->CCER &= ~(1U << 1);    /* CC1P - Capture/Compare 1 output Polarity. */
+//	TIM4->CCER |= (1U << 0);     /* CC1E - Capture/Compare 1 output enable. */
+
+	TIM4->CCER &= ~(1U << 5);    /* CC2P */
+//	TIM4->CCER |= (1U << 4);     /* CC2E */
+
+	TIM4->CCER &= ~(1U << 9);    /* CC3P */
+//	TIM4->CCER |= (1U << 8);     /* CC3E */
+
+	TIM4->CCER &= ~(1U << 13);   /* CC4P */
+//	TIM4->CCER |= (1U << 12);    /* CC4E */
+
+
+	TIM4->CR1 |= (1U << 0);      /* CEN */
 }
